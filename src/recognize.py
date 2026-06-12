@@ -558,7 +558,7 @@ def main():
     # Default threshold 0.40 for better recall (can be adjusted with +/-)
     matcher = FaceDBMatcher(db=db, dist_thresh=0.40)
     
-    cap = cv2.VideoCapture(1)
+    cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         print("Camera not available")
         det.close()
@@ -651,7 +651,9 @@ def main():
             if selected_face_index is not None and selected_face_index >= len(faces):
                 selected_face_index = None
                 potential_face_to_lock = None
-            
+
+            locked_face_found = False
+
             for i, f in enumerate(faces):
                 cv2.rectangle(vis, (f.x1, f.y1), (f.x2, f.y2), (0, 255, 0), 2)
                 for (x, y) in f.kps.astype(int):
@@ -715,7 +717,8 @@ def main():
                     for action in actions:
                         print(f"[Action] {action.type.name}: {action.details}")
                     is_locked_face = True
-                
+                    locked_face_found = True
+
                 # label (use smoothed/stable label for display to reduce flicker)
                 label = stable_label
                 status = " (LOCKED)" if is_locked_face else ""
@@ -795,10 +798,15 @@ def main():
             
             # Lock status with enhanced styling
             if face_lock:
-                status_text = f"🔒 LOCKED ON: {face_lock.target_name} (Frames: {face_lock.consecutive_frames})"
-                draw_text_box(vis, status_text, (12, y_offset), 0.85, (255, 200, 100), (40, 20, 0), 0.8, 8, cv2.FONT_HERSHEY_DUPLEX)
+                if locked_face_found:
+                    status_text = f"LOCKED ON: {face_lock.target_name} (Frames: {face_lock.consecutive_frames})"
+                    draw_text_box(vis, status_text, (12, y_offset), 0.85, (255, 200, 100), (40, 20, 0), 0.8, 8, cv2.FONT_HERSHEY_DUPLEX)
+                else:
+                    lost_sec = current_time - face_lock.last_seen
+                    status_text = f"SEARCHING: {face_lock.target_name} (lost {lost_sec:.1f}s ago)"
+                    draw_text_box(vis, status_text, (12, y_offset), 0.85, (100, 180, 255), (0, 20, 50), 0.8, 8, cv2.FONT_HERSHEY_DUPLEX)
                 y_offset += 40
-                
+
                 # Last action
                 if face_lock.history and len(face_lock.history) > 0:
                     last_action = face_lock.history[-1]

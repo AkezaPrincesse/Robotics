@@ -1,0 +1,16 @@
+{
+  "session_start": "2026-06-12T15:46:54.821745",
+  "duration_sec": 82.7,
+  "enrolled_speaker": "Princesse",
+  "total_events": 1494,
+  "locked_frames": 45,
+  "command_counts": {
+    "LEFT": 1,
+    "RIGHT": 40,
+    "CENTER": 106,
+    "SEARCH": 813,
+    "IDLE": 534
+  },
+  "avg_similarity": 0.7917,
+  "csv_path": "logs\\session_20260612_154654.csv"
+}

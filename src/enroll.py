@@ -20,6 +20,7 @@ Controls:
 - q: quit
 """
 from __future__ import annotations
+import argparse
 import json
 import time
 import os
@@ -208,13 +209,20 @@ def draw_status(
 # Main
 # -------------------------
 def main():
+    parser = argparse.ArgumentParser(description="Face enrollment tool.")
+    parser.add_argument("--camera-index", type=int, default=0,
+                        help="Camera device index (default 0 = external USB camera; use 1 for built-in).")
+    parser.add_argument("--name", type=str, default="",
+                        help="Person name to enroll (skips interactive prompt).")
+    args = parser.parse_args()
+
     cfg = EnrollConfig()
     ensure_dirs(cfg)
-    name = input("Enter person name to enroll (e.g., Alice): ").strip()
+    name = args.name.strip() or input("Enter person name to enroll (e.g., Alice): ").strip()
     if not name:
         print("No name provided. Exiting.")
         return
-    
+
     # Pipeline (your working practical stack)
     det = Haar5ptDetector(min_size=(70, 70), smooth_alpha=0.80, debug=False)
     emb = ArcFaceEmbedderONNX(model_path="models/embedder_arcface.onnx", input_size=(112, 112), debug=False)
@@ -222,18 +230,19 @@ def main():
     person_dir = cfg.crops_dir / name
     if cfg.save_crops:
         person_dir.mkdir(parents=True, exist_ok=True)
-    
+
     base_samples: List[np.ndarray] = load_existing_samples_from_crops(cfg, emb, person_dir)
     new_samples: List[np.ndarray] = []
     status_msg = ""
     if base_samples:
         status_msg = f"Loaded {len(base_samples)} existing samples from disk."
-    
+
     auto = False
     last_auto = 0.0
-    cap = cv2.VideoCapture(1)
+    cap = cv2.VideoCapture(args.camera_index)
     if not cap.isOpened():
-        raise RuntimeError("Failed to open camera.")
+        raise RuntimeError(f"Failed to open camera at index {args.camera_index}. "
+                           f"Try --camera-index 0 for built-in or --camera-index 1 for USB.")
     
     cv2.namedWindow(cfg.window_main, cv2.WINDOW_NORMAL)
     cv2.namedWindow(cfg.window_aligned, cv2.WINDOW_NORMAL)

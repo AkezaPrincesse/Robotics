@@ -1,0 +1,16 @@
+{
+  "session_start": "2026-06-12T15:08:56.357953",
+  "duration_sec": 1733.46,
+  "enrolled_speaker": null,
+  "total_events": 22635,
+  "locked_frames": 160,
+  "command_counts": {
+    "LEFT": 158,
+    "RIGHT": 0,
+    "CENTER": 73,
+    "SEARCH": 886,
+    "IDLE": 21518
+  },
+  "avg_similarity": 0.7552,
+  "csv_path": "logs\\session_20260612_150856.csv"
+}

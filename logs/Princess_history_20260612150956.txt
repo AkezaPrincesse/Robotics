@@ -1,0 +1,11 @@
+2026-06-12 15:09:09.500071 - FACE_LOCKED: Face locked: Princess
+2026-06-12 15:09:10.003289 - SMILE: Smile detected (ratio: 1488.59)
+2026-06-12 15:09:10.718735 - SMILE: Smile detected (ratio: 311.69)
+2026-06-12 15:09:11.605150 - HEAD_LEFT: Moved left by 14.0px
+2026-06-12 15:09:11.770249 - HEAD_LEFT: Moved left by 60.7px
+2026-06-12 15:09:13.167580 - HEAD_RIGHT: Moved right by 57.0px
+2026-06-12 15:09:13.167580 - SMILE: Smile detected (ratio: 11.89)
+2026-06-12 15:09:13.432308 - HEAD_RIGHT: Moved right by 17.8px
+2026-06-12 15:09:13.432308 - SMILE: Smile detected (ratio: 20.80)
+2026-06-12 15:09:15.924847 - HEAD_RIGHT: Moved right by 26.7px
+2026-06-12 15:09:15.924847 - SMILE: Smile detected (ratio: 69.09)

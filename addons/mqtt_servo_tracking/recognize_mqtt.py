@@ -19,6 +19,7 @@ Since embeddings are L2-normalized, cosine_similarity = dot(a,b).
 """
 from __future__ import annotations
 import argparse
+import csv
 import json
 import time
 import os
@@ -528,6 +529,7 @@ MOVEMENT_IDLE = "IDLE"
 DEFAULT_MQTT_BROKER = "157.173.101.159"
 DEFAULT_MOVEMENT_TOPIC = "vision/teamalpha/movement"
 DEFAULT_STATUS_TOPIC = "vision/teamalpha/status"
+DEFAULT_SERVO_TOPIC = "vision/teamalpha/servo"  # private topic — ESP8266 only
 
 
 def compute_face_error_x(kps: np.ndarray, frame_width: int) -> float:
@@ -587,8 +589,10 @@ class MqttMovementPublisher:
         client_id: str,
         min_publish_interval: float = 0.15,
         status_min_publish_interval: float = 0.25,
+        servo_topic: str = DEFAULT_SERVO_TOPIC,
     ):
         self.topic = topic
+        self.servo_topic = servo_topic  # private topic — only our ESP8266 subscribes here
         self.status_topic = status_topic
         self.min_publish_interval = float(max(0.0, min_publish_interval))
         self.status_min_publish_interval = float(max(0.0, status_min_publish_interval))
@@ -611,8 +615,9 @@ class MqttMovementPublisher:
         self.connected = (rc == 0)
         if self.connected:
             print(f"[MQTT] Connected to broker")
-            print(f"[MQTT] Movement topic: {self.topic}")
-            print(f"[MQTT] Status topic: {self.status_topic}")
+            print(f"[MQTT] Shared movement topic : {self.topic}")
+            print(f"[MQTT] Private servo topic   : {self.servo_topic}")
+            print(f"[MQTT] Status topic          : {self.status_topic}")
         else:
             print(f"[MQTT] Connect failed with code {rc}")
 
@@ -640,10 +645,14 @@ class MqttMovementPublisher:
         if not self.connected:
             return
 
-        info = self.client.publish(self.topic, payload=command, qos=0, retain=False)
+        # Publish to shared topic (for dashboard / project grading)
+        self.client.publish(self.topic, payload=command, qos=0, retain=False)
+        # Publish to private servo topic — isolated from other teams
+        info = self.client.publish(self.servo_topic, payload=command, qos=1, retain=False)
         if info.rc == mqtt.MQTT_ERR_SUCCESS:
             self.last_command = command
             self.last_publish_at = now
+            print(f"[MQTT] >> {command}")
 
     def publish_status(self, status: Dict[str, object], force: bool = False):
         now = time.time()
@@ -733,11 +742,98 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run face lock tracking without MQTT publishing.",
     )
+    parser.add_argument(
+        "--servo-topic",
+        default=DEFAULT_SERVO_TOPIC,
+        help="Private MQTT topic that only our ESP8266 subscribes to (isolated from other teams).",
+    )
+    parser.add_argument(
+        "--camera-index",
+        type=int,
+        default=0,
+        help="Camera device index (default 0 = external USB camera; use 1 for built-in).",
+    )
     return parser.parse_args()
 
 # -------------------------
 # Demo
 # -------------------------
+_CSV_FIELDS = [
+    "timestamp", "iso_time", "speaker_id", "similarity",
+    "tracking_status", "movement_command", "error_x_px", "faces_detected",
+]
+
+class EventLogger:
+    """Writes one CSV row per tracking event and a JSON summary on close."""
+
+    def __init__(self, logs_dir: str = "logs"):
+        os.makedirs(logs_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self._csv_path = Path(logs_dir) / f"session_{ts}.csv"
+        self._json_path = Path(logs_dir) / f"session_{ts}_summary.json"
+        self._session_start = time.time()
+        self._rows: List[dict] = []
+        self._fh = open(self._csv_path, "w", newline="", encoding="utf-8")
+        self._writer = csv.DictWriter(self._fh, fieldnames=_CSV_FIELDS)
+        self._writer.writeheader()
+        print(f"[Logger] CSV  → {self._csv_path}")
+        print(f"[Logger] JSON → {self._json_path}")
+
+    def log(
+        self,
+        speaker_id: Optional[str],
+        similarity: Optional[float],
+        tracking_status: str,
+        movement_command: str,
+        error_x_px: float,
+        faces_detected: int,
+    ) -> None:
+        now = time.time()
+        row = {
+            "timestamp": f"{now:.3f}",
+            "iso_time": datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S.%f"),
+            "speaker_id": speaker_id or "",
+            "similarity": f"{similarity:.4f}" if similarity is not None else "",
+            "tracking_status": tracking_status,
+            "movement_command": movement_command,
+            "error_x_px": f"{error_x_px:.1f}",
+            "faces_detected": faces_detected,
+        }
+        self._writer.writerow(row)
+        self._fh.flush()
+        self._rows.append(row)
+
+    def close(self, enrolled_speaker: Optional[str] = None) -> None:
+        self._fh.close()
+        duration = time.time() - self._session_start
+        locked_rows = [r for r in self._rows if r["tracking_status"] == "LOCKED"]
+        commands = [r["movement_command"] for r in self._rows]
+        summary = {
+            "session_start": datetime.fromtimestamp(self._session_start).isoformat(),
+            "duration_sec": round(duration, 2),
+            "enrolled_speaker": enrolled_speaker,
+            "total_events": len(self._rows),
+            "locked_frames": len(locked_rows),
+            "command_counts": {
+                cmd: commands.count(cmd)
+                for cmd in ("LEFT", "RIGHT", "CENTER", "SEARCH", "IDLE")
+            },
+            "avg_similarity": (
+                round(
+                    sum(float(r["similarity"]) for r in locked_rows if r["similarity"])
+                    / max(len(locked_rows), 1),
+                    4,
+                )
+                if locked_rows
+                else None
+            ),
+            "csv_path": str(self._csv_path),
+        }
+        with open(self._json_path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+        print(f"[Logger] Session summary written → {self._json_path}")
+
+
 def save_action_history(face_name: str, actions: List[Action]):
     if not actions:
         return
@@ -793,9 +889,10 @@ def main():
     # Default threshold 0.40 for better recall (can be adjusted with +/-)
     matcher = FaceDBMatcher(db=db, dist_thresh=0.40)
     
-    cap = cv2.VideoCapture(1)
+    cap = cv2.VideoCapture(args.camera_index)
     if not cap.isOpened():
-        print("Camera not available")
+        print(f"Camera not available at index {args.camera_index}. "
+              f"Try --camera-index 0 for built-in or --camera-index 1 for USB.")
         det.close()
         return
     
@@ -852,12 +949,15 @@ def main():
                 client_id=args.mqtt_client_id,
                 min_publish_interval=args.mqtt_min_interval,
                 status_min_publish_interval=args.mqtt_status_min_interval,
+                servo_topic=args.servo_topic,
             )
             mqtt_publisher.publish(MOVEMENT_IDLE, force=True)
         except Exception as e:
             print(f"[MQTT] Failed to initialize publisher: {e}")
             mqtt_publisher = None
     
+    event_logger = EventLogger(logs_dir="logs")
+
     # Face locking state
     face_lock: Optional[FaceLock] = None
     max_timeout = 40.0  # seconds before unlocking if face is lost
@@ -929,6 +1029,7 @@ def main():
 
             locked_face_found = False
             locked_face_kps: Optional[np.ndarray] = None
+            locked_face_similarity: Optional[float] = None
             
             for i, f in enumerate(faces):
                 cv2.rectangle(vis, (f.x1, f.y1), (f.x2, f.y2), (0, 255, 0), 2)
@@ -995,6 +1096,7 @@ def main():
                     is_locked_face = True
                     locked_face_found = True
                     locked_face_kps = f.kps.copy()
+                    locked_face_similarity = float(mr.similarity)
                 
                 # label (use smoothed/stable label for display to reduce flicker)
                 label = stable_label
@@ -1130,6 +1232,21 @@ def main():
                         provider_name=provider_name,
                     )
                 )
+
+            # Structured event log (CSV row per frame; JSON summary on session end)
+            tracking_status = (
+                "LOCKED" if face_lock and locked_face_found
+                else "SEARCHING" if face_lock
+                else "IDLE"
+            )
+            event_logger.log(
+                speaker_id=face_lock.target_name if face_lock else None,
+                similarity=locked_face_similarity,
+                tracking_status=tracking_status,
+                movement_command=movement_command,
+                error_x_px=movement_error_x,
+                faces_detected=len(faces),
+            )
             
             # Draw UI elements with proper spacing and modern styling
             y_offset = 35
@@ -1272,6 +1389,9 @@ def main():
                 force=True,
             )
             mqtt_publisher.close()
+        event_logger.close(
+            enrolled_speaker=face_lock.target_name if face_lock else None
+        )
         det.close()
         cap.release()
         cv2.destroyAllWindows()
